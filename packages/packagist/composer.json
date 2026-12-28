@@ -1,0 +1,13 @@
+{
+  "name": "practiceg1test/g1-mock-exam",
+  "description": "Ontario G1 mock exam simulator: 40 questions (20 road signs + 20 rules of the road) from an original 120-question bank, answers hidden until submission, section scores against the 80% mark.",
+  "type": "library",
+  "license": "MIT",
+  "homepage": "https://practiceg1test.com/g1-mock-test/",
+  "keywords": ["g1", "mock-exam", "ontario", "driving-test", "road-signs", "quiz"],
+  "authors": [{ "name": "G1 Practice Test", "homepage": "https://practiceg1test.com/g1-mock-test/" }],
+  "support": { "source": "https://github.com/nbkdevs/g1-mock-exam" },
+  "require": { "php": ">=8.0" },
+  "autoload": { "psr-4": { "PracticeG1Test\\G1MockExam\\": "src/" } },
+  "bin": ["bin/g1-mock-exam"]
+}

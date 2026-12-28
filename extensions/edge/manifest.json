@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "G1 Mock Exam Simulator",
+  "short_name": "G1 Mock Exam",
+  "version": "1.0.0",
+  "description": "Timed 40-question mock exam for Ontario G1 learners: 20 road signs and 20 rules questions, answers at the end, section scores.",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "G1 Mock Exam Simulator",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+  },
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "permissions": []
+}

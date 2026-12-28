@@ -1,0 +1,106 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "optparse"
+require "json"
+require_relative "../lib/g1_mock_exam"
+
+opts = { mode: "full", minutes: 0 }
+parser = OptionParser.new do |o|
+  o.banner = "Usage: g1-mock-exam [options]"
+  o.on("--mode MODE", %w[full signs rules], "full (40), signs (20) or rules (20)") { |v| opts[:mode] = v }
+  o.on("--count N", Integer, "number of questions") { |v| opts[:count] = v }
+  o.on("--seed N", Integer, "reproducible exam") { |v| opts[:seed] = v }
+  o.on("--timed [MIN]", Integer, "countdown in minutes (default 30); the exam submits itself when time runs out") { |v| opts[:minutes] = v || 30 }
+  o.on("--print", "print the exam with answers and explanations") { opts[:print] = true }
+  o.on("--json", "print the exam as JSON") { opts[:json] = true }
+  o.on("--score FILE", "score answers ([index,...] or {id: index}) for the same --seed") { |v| opts[:score] = v }
+  o.on("--list", "list topics") { opts[:list] = true }
+  o.on("-h", "--help") { puts o; puts "\nAnswers: A-D (or 1-4), S to skip, B to go back, Q to submit.\nStudy aid only. Not affiliated with the MTO, DriveTest or ServiceOntario."; exit }
+end
+parser.parse!(ARGV)
+
+letters = %w[A B C D]
+if opts[:list]
+  %w[signs rules].each do |s|
+    puts(s == "signs" ? "Road signs" : "Rules of the road")
+    G1MockExam.topics(s).each { |t| puts "  #{t}: #{G1MockExam::QUESTIONS.count { |q| q['topic'] == t }}" }
+  end
+  puts "Total: #{G1MockExam::QUESTIONS.length} questions"
+  exit
+end
+
+exam = G1MockExam.build_exam(mode: opts[:mode], count: opts[:count], seed: opts[:seed])
+if opts[:json]
+  puts JSON.pretty_generate(exam)
+  exit
+end
+if opts[:score]
+  puts G1MockExam.format_result(G1MockExam.score(exam, JSON.parse(File.read(opts[:score]))))
+  exit
+end
+
+def show(exam, i, letters, reveal)
+  q = exam[i]
+  puts "#{i + 1}. [#{q['section'] == 'signs' ? 'Signs' : 'Rules'} · #{q['topic']}] #{q['prompt']}#{q['sign'] ? " (sign: #{G1MockExam::SIGNS[q['sign']]['name']})" : ''}"
+  q["choices"].each_with_index { |c, k| puts "   #{letters[k]}. #{c}" }
+  puts "   Answer: #{letters[q['answer']]}. #{q['choices'][q['answer']]}\n   Why: #{q['explanation']}" if reveal
+  puts
+end
+
+if opts[:print] || !$stdin.tty?
+  exam.each_index { |i| show(exam, i, letters, opts[:print]) }
+  puts "Run in a terminal to take the exam interactively, or use --print / --json." unless opts[:print]
+  exit
+end
+
+timer = opts[:minutes].positive? ? G1MockExam::Timer.new(opts[:minutes]) : nil
+answers = Array.new(exam.length)
+puts "G1 mock exam: #{exam.length} questions. Answers stay hidden until you submit."
+puts "Type A-D, S to skip, B to go back one question, Q to submit.#{timer ? " Countdown: #{opts[:minutes]} minutes." : ''}\n"
+i = 0
+while i < exam.length
+  if timer&.expired?
+    puts "\nTime is up. Submitting your exam."
+    break
+  end
+  q = exam[i]
+  left = timer ? "  [#{G1MockExam::Timer.clock(timer.remaining)} left]" : ""
+  puts "Question #{i + 1} of #{exam.length}  [#{q['section'] == 'signs' ? 'Road signs' : 'Rules of the road'}]#{left}"
+  puts "Sign shown: [ #{G1MockExam::SIGNS[q['sign']]['name']} ]  (drawing shown in the web app)" if q["sign"]
+  puts q["prompt"]
+  q["choices"].each_with_index { |c, k| puts "  #{letters[k]}. #{c}" }
+  print answers[i] ? "Your answer [#{letters[answers[i]]}]: " : "Your answer: "
+  raw = $stdin.gets
+  break if raw.nil?
+
+  raw = raw.strip.upcase
+  if raw == "Q"
+    break
+  elsif raw == "B"
+    i -= 1 if i.positive?
+    next
+  elsif letters.include?(raw)
+    answers[i] = letters.index(raw)
+  elsif raw.match?(/\A[1-4]\z/)
+    answers[i] = raw.to_i - 1
+  elsif ["S", ""].include?(raw)
+    answers[i] = nil if answers[i].nil?
+  else
+    puts "Please type A, B, C, D, S, B (back) or Q."
+    next
+  end
+  puts
+  i += 1
+end
+
+result = G1MockExam.score(exam, answers)
+puts "\nResults#{timer ? " (time used #{G1MockExam::Timer.clock(timer.elapsed)})" : ''}\n#{G1MockExam.format_result(result)}"
+unless result[:misses].empty?
+  puts "\nReview of missed questions:"
+  result[:misses].each do |m|
+    q = exam[m[:index]]
+    yours = m[:chosen].nil? ? "not answered" : q["choices"][m[:chosen]]
+    puts "  #{m[:index] + 1}. #{q['prompt']}\n     Your answer: #{yours}\n     Correct: #{q['choices'][q['answer']]}\n     #{q['explanation']}"
+  end
+end

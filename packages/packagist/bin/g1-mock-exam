@@ -1,0 +1,125 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+use PracticeG1Test\G1MockExam\MockExam;
+
+foreach ([__DIR__ . '/../vendor/autoload.php', __DIR__ . '/../../../vendor/autoload.php', __DIR__ . '/../src/MockExam.php'] as $f) {
+    if (file_exists($f)) {
+        require_once $f;
+        if (class_exists(MockExam::class)) {
+            break;
+        }
+    }
+}
+
+$opts = ['mode' => 'full', 'count' => null, 'seed' => null];
+$flags = [];
+for ($i = 1; $i < $argc; $i++) {
+    $a = $argv[$i];
+    switch ($a) {
+        case '--mode': $opts['mode'] = $argv[++$i] ?? 'full'; break;
+        case '--count': $opts['count'] = (int) ($argv[++$i] ?? 0); break;
+        case '--seed': $opts['seed'] = (int) ($argv[++$i] ?? 0); break;
+        case '--score': $flags['score'] = $argv[++$i] ?? ''; break;
+        case '--print': case '--json': case '--list': case '--help': case '-h': $flags[ltrim($a, '-')] = true; break;
+        default: fwrite(STDERR, "Unknown option: $a\n"); exit(2);
+    }
+}
+if (isset($flags['help']) || isset($flags['h'])) {
+    echo "g1-mock-exam: Ontario G1 mock exams from the terminal\n\nUsage:\n  g1-mock-exam                      interactive 40-question exam (answers hidden until you submit)\n  g1-mock-exam --mode signs         20 road sign questions\n  g1-mock-exam --count 10           number of questions\n  g1-mock-exam --seed 42            reproducible exam\n  g1-mock-exam --print              print the exam with answers and explanations\n  g1-mock-exam --json               print the exam as JSON\n  g1-mock-exam --score answers.json score [index,...] or {id: index} for the same --seed\n  g1-mock-exam --list               list topics\n\nAnswers: A-D (or 1-4), S to skip, B to go back, Q to submit.\nStudy aid only. Not affiliated with the MTO, DriveTest or ServiceOntario.\n";
+    exit(0);
+}
+$letters = ['A', 'B', 'C', 'D'];
+if (isset($flags['list'])) {
+    foreach (['signs' => 'Road signs', 'rules' => 'Rules of the road'] as $s => $label) {
+        echo "$label\n";
+        foreach (MockExam::topics($s) as $t) {
+            echo "  $t: " . count(array_filter(MockExam::questions(), fn ($q) => $q['topic'] === $t)) . "\n";
+        }
+    }
+    echo 'Total: ' . count(MockExam::questions()) . " questions\n";
+    exit(0);
+}
+try {
+    $exam = MockExam::buildExam($opts['mode'], $opts['count'] ?: null, $opts['seed']);
+} catch (\InvalidArgumentException $e) {
+    fwrite(STDERR, $e->getMessage() . "\n");
+    exit(2);
+}
+if (isset($flags['json'])) {
+    echo json_encode($exam, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "\n";
+    exit(0);
+}
+if (isset($flags['score'])) {
+    $given = json_decode((string) file_get_contents($flags['score']), true);
+    echo MockExam::formatResult(MockExam::score($exam, $given ?? [])), "\n";
+    exit(0);
+}
+$interactive = isset($flags['print']) ? false : (function_exists('stream_isatty') ? @stream_isatty(STDIN) : false);
+if (!$interactive) {
+    foreach ($exam as $i => $q) {
+        $sign = $q['sign'] ? ' (sign: ' . MockExam::signs()[$q['sign']]['name'] . ')' : '';
+        echo ($i + 1) . '. [' . ($q['section'] === 'signs' ? 'Signs' : 'Rules') . ' · ' . $q['topic'] . '] ' . $q['prompt'] . $sign . "\n";
+        foreach ($q['choices'] as $k => $c) {
+            echo '   ' . $letters[$k] . '. ' . $c . "\n";
+        }
+        if (isset($flags['print'])) {
+            echo '   Answer: ' . $letters[$q['answer']] . '. ' . $q['choices'][$q['answer']] . "\n   Why: " . $q['explanation'] . "\n";
+        }
+        echo "\n";
+    }
+    if (!isset($flags['print'])) {
+        echo "Run in a terminal to take the exam interactively, or use --print / --json.\n";
+    }
+    exit(0);
+}
+$answers = array_fill(0, count($exam), null);
+echo 'G1 mock exam: ' . count($exam) . " questions. Answers stay hidden until you submit.\nType A-D, S to skip, B to go back one question, Q to submit.\n\n";
+$i = 0;
+while ($i < count($exam)) {
+    $q = $exam[$i];
+    echo 'Question ' . ($i + 1) . ' of ' . count($exam) . '  [' . ($q['section'] === 'signs' ? 'Road signs' : 'Rules of the road') . "]\n";
+    if ($q['sign']) {
+        echo 'Sign shown: [ ' . MockExam::signs()[$q['sign']]['name'] . "]  (drawing shown in the web app)\n";
+    }
+    echo $q['prompt'] . "\n";
+    foreach ($q['choices'] as $k => $c) {
+        echo '  ' . $letters[$k] . '. ' . $c . "\n";
+    }
+    echo $answers[$i] !== null ? 'Your answer [' . $letters[$answers[$i]] . ']: ' : 'Your answer: ';
+    $line = fgets(STDIN);
+    if ($line === false) {
+        break;
+    }
+    $raw = strtoupper(trim($line));
+    if ($raw === 'Q') {
+        break;
+    }
+    if ($raw === 'B') {
+        $i = max(0, $i - 1);
+        continue;
+    }
+    if (in_array($raw, $letters, true)) {
+        $answers[$i] = array_search($raw, $letters, true);
+    } elseif (preg_match('/^[1-4]$/', $raw)) {
+        $answers[$i] = (int) $raw - 1;
+    } elseif ($raw === 'S' || $raw === '') {
+        // leave as is
+    } else {
+        echo "Please type A, B, C, D, S, B (back) or Q.\n";
+        continue;
+    }
+    echo "\n";
+    $i++;
+}
+$r = MockExam::score($exam, $answers);
+echo "\nResults\n" . MockExam::formatResult($r) . "\n";
+if ($r['misses']) {
+    echo "\nReview of missed questions:\n";
+    foreach ($r['misses'] as $m) {
+        $q = $exam[$m['index']];
+        $yours = $m['chosen'] === null ? 'not answered' : $q['choices'][$m['chosen']];
+        echo '  ' . ($m['index'] + 1) . '. ' . $q['prompt'] . "\n     Your answer: $yours\n     Correct: " . $q['choices'][$q['answer']] . "\n     " . $q['explanation'] . "\n";
+    }
+}
